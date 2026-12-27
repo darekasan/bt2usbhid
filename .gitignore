@@ -1,0 +1,28 @@
+# Local build and IDE state
+/build/
+/build-*/
+/out/
+/dist/
+/.vscode/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# Firmware artifacts and diagnostic captures
+*.uf2
+*.elf
+*.bin
+*.hex
+*.map
+*.log
+*.pcap
+*.pcapng
+*.zip
+*.pem
+*.key
+.env
+.env.*
+__pycache__/
+.DS_Store
+Thumbs.db
