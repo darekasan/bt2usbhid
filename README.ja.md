@@ -12,7 +12,7 @@ Raspberry Pi Pico 2 W を使った Bluetooth 入力機器の USB 変換アダプ
 - USB Boot HID キーボード・マウス（BIOS/UEFI での利用を想定）
 - 複数のキーボード・マウスの同時接続と入力統合
 - BOOTSEL ボタンでペアリング開始・キャンセル・登録全消去
-- USB WebHID 設定アプリで登録機器の表示・個別解除、PIN 表示、ログ確認
+- USB WebHID 設定アプリで登録機器の名前・種類アイコンの表示、個別解除、PIN 表示、ログ確認
 - オプションの SSD1306 128×32 OLED
 - Magic Mouse の縦横スクロール、Magic Trackpad の Windows 高精度タッチパッド
 - 初代 SteelSeries Stratus の iAP2 入力を Windows XInput に変換（実験的）
@@ -30,7 +30,7 @@ Raspberry Pi Pico 2 W を使った Bluetooth 入力機器の USB 変換アダプ
 | SDA | GP4（物理ピン6） |
 | SCL | GP5（物理ピン7） |
 
-I2C アドレスは 0x3C です。OLED がなくても動作します。OLEDには接続数、登録数、接続中の機器名と取得できた電池残量を表示します。
+I2C アドレスは 0x3C です。OLED がなくても動作します。OLEDには接続数、登録数、接続中の機器の種類アイコン・名前と取得できた電池残量を表示します。通常はコントラストを抑え、ペアリングやPIN入力時には明るくなります。
 
 ## ビルドと書き込み
 

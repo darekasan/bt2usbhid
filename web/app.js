@@ -3,6 +3,7 @@ const devices = new Map();
 const deviceRows = new Map();
 const diagnostics = new Map();
 const batteryLevels = new Map();
+const deviceKinds = new Map();
 const decoder = new TextDecoder();
 let device, busy = false;
 const MAX_REGISTERED_DEVICES=8;
@@ -30,6 +31,48 @@ function renderBattery(slot) {
   view.battery.title = text === "—" ? "Battery level unavailable" : "";
 }
 
+const kindIcons = [
+  {bit:1, label:"Keyboard", path:"M3 6h18v12H3z M6 9h1m3 0h1m3 0h1m3 0h1 M6 12h1m3 0h1m3 0h1m3 0h1 M7 15h10"},
+  {bit:2, label:"Mouse", path:"M12 3c-4 0-7 3-7 7v4a7 7 0 0 0 14 0v-4c0-4-3-7-7-7Z M12 3v8 M5 11h14"},
+  {bit:4, label:"Gamepad", path:"M8 6h8a5 5 0 0 1 5 4l1 5c.7 3-2 5-4 3l-3-3H9l-3 3c-2 2-4.7 0-4-3l1-5a5 5 0 0 1 5-4Z M7 9v6m-3-3h6 M16 10h.1 M19 13h.1"},
+  {bit:8, label:"Touchpad", path:"M3 4h18v16H3z M6 7h12v10H6z"},
+  {bit:0, label:"Unknown device type", path:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5 M12 17h.1"}
+];
+
+function renderDeviceKind(slot) {
+  const entry = devices.get(slot);
+  const view = deviceRows.get(slot);
+  if (!entry || !view) return;
+  const reading = deviceKinds.get(slot);
+  let kinds = reading?.address === entry.address && reading.type === entry.type ? reading.kinds : 0;
+  // Older firmware and previously registered devices can still identify
+  // familiar names or a manually selected Apple HID mode.
+  if (!kinds) {
+    if (entry.magicModel === 3 || entry.magicModel === 4 || entry.magicMode >= 4 || /trackpad|touchpad/i.test(entry.name)) kinds = 8;
+    else if (entry.magicModel === 1 || entry.magicModel === 2 || entry.magicMode === 1 || entry.magicMode === 2 || /mouse/i.test(entry.name)) kinds = 2;
+    else if (/keyboard|keypad/i.test(entry.name)) kinds = 1;
+    else if (/stratus|gamepad|joystick|game controller/i.test(entry.name)) kinds = 4;
+  }
+  if (view.kinds === kinds) return;
+  const icons = kindIcons.filter(icon => kinds ? (kinds & icon.bit) !== 0 : icon.bit === 0);
+  view.icons.replaceChildren(...icons.map(icon => {
+    const wrapper = document.createElement("span");
+    wrapper.className = "device-icon";
+    wrapper.title = icon.label;
+    wrapper.setAttribute("role", "img");
+    wrapper.setAttribute("aria-label", icon.label);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", icon.path);
+    svg.append(path);
+    wrapper.append(svg);
+    return wrapper;
+  }));
+  view.kinds = kinds;
+}
+
 function createDeviceRow(slot, entry) {
   const row = document.createElement("tr");
   const cells = Array.from({length: 5}, () => {
@@ -38,6 +81,13 @@ function createDeviceRow(slot, entry) {
     return cell;
   });
   cells[4].className = "battery";
+  const nameLayout = document.createElement("div");
+  nameLayout.className = "device-name";
+  const icons = document.createElement("span");
+  icons.className = "device-icons";
+  const nameText = document.createElement("span");
+  nameLayout.append(icons, nameText);
+  cells[0].append(nameLayout);
   const action = document.createElement("td");
   const button = document.createElement("button");
   button.className = "remove";
@@ -51,7 +101,7 @@ function createDeviceRow(slot, entry) {
     await send(command);
   };
   action.append(button);
-  const view = {row, cells, battery: cells[4], address: entry.address, type: entry.type};
+  const view = {row, cells, battery: cells[4], icons, nameText, address: entry.address, type: entry.type};
   if (entry.type === 255) {
     const mode = document.createElement("select");
     const labels = ["Auto-detect", "Magic Mouse (1st generation, battery-powered)", "Magic Mouse 2 / USB-C", "Standard HID", "Magic Trackpad (1st generation, Precision Touchpad)", "Magic Trackpad 2 / USB-C (Precision Touchpad)"];
@@ -119,7 +169,8 @@ function renderDevices() {
     const values = [entry.name || "Unknown device", entry.address, entry.type === 255 ? "Classic" : "BLE",
       ["Disconnected", "Connecting", "Connected"][entry.state] || "Unknown"];
     values.forEach((value, index) => {
-      if (view.cells[index].textContent !== value) view.cells[index].textContent = value;
+      const cell = index === 0 ? view.nameText : view.cells[index];
+      if (cell.textContent !== value) cell.textContent = value;
     });
     if (view.mode) {
       const label = (entry.name || entry.address) + " Apple HID mode";
@@ -136,6 +187,7 @@ function renderDevices() {
       if (view.detected.textContent !== text) view.detected.textContent = text;
       view.detected.hidden = !text;
     }
+    renderDeviceKind(slot);
     renderBattery(slot);
   }
 }
@@ -175,7 +227,7 @@ function renderPin(pin,flags) {
 function disconnected() {
   device?.removeEventListener("inputreport", refresh);
   device = undefined;
-  devices.clear();batteryLevels.clear();deviceRows.clear();
+  devices.clear();batteryLevels.clear();deviceKinds.clear();deviceRows.clear();
   $("connection").textContent = "Disconnected";
   $("status").textContent = "Connect the adapter to view its status.";$("capacity").textContent="";
   renderPin(0,0);
@@ -202,10 +254,16 @@ function refresh(event) {
       if(index>=MAX_REGISTERED_DEVICES)return;
       const level=data.getUint8(11),type=data.getUint8(12);
       const address=Array.from({length:6},(_,i)=>data.getUint8(13+i).toString(16).padStart(2,"0")).join(":");
-      const previous=batteryLevels.get(index);
-      if(!previous||previous.level!==level||previous.address!==address||previous.type!==type){
-        const entry=devices.get(index);
-        if(entry&&entry.state===2&&entry.address===address&&entry.type===type){
+      const entry=devices.get(index);
+      if(entry&&entry.address===address&&entry.type===type){
+        const kinds=data.getUint8(19)&15;
+        const previousKind=deviceKinds.get(index);
+        if(!previousKind||previousKind.kinds!==kinds||previousKind.address!==address||previousKind.type!==type){
+          deviceKinds.set(index,{kinds,address,type});
+          renderDeviceKind(index);
+        }
+        const previous=batteryLevels.get(index);
+        if(entry.state===2&&(!previous||previous.level!==level||previous.address!==address||previous.type!==type)){
           batteryLevels.set(index,{level,address,type});
           renderBattery(index);
         }
@@ -214,7 +272,7 @@ function refresh(event) {
     }
     if (slot >= MAX_REGISTERED_DEVICES) return;
     if (!data.getUint8(10)) {
-      batteryLevels.delete(slot);
+      batteryLevels.delete(slot);deviceKinds.delete(slot);
       if (devices.delete(slot)) renderDevices();
       else if (!$("devices").children.length) renderDevices();
       return;
@@ -226,7 +284,8 @@ function refresh(event) {
     const name = decoder.decode(end < 0 ? nameBytes : nameBytes.subarray(0,end));
     const entry = {address,bytes,name,type:data.getUint8(12),state:data.getUint8(11),magicMode:((data.getUint8(10)>>1)&3)|((data.getUint8(10)>>3)&4),magicModel:((data.getUint8(10)>>3)&3)|((data.getUint8(10)>>4)&4)};
     const old = devices.get(slot);
-    if(old&&(old.address!==entry.address||old.type!==entry.type||entry.state!==2))batteryLevels.delete(slot);
+    if(old&&(old.address!==entry.address||old.type!==entry.type)){batteryLevels.delete(slot);deviceKinds.delete(slot);}
+    else if(entry.state!==2)batteryLevels.delete(slot);
     if (!old || old.address!==entry.address || old.name!==entry.name || old.type!==entry.type || old.state!==entry.state || old.magicMode!==entry.magicMode || old.magicModel!==entry.magicModel) {
       devices.set(slot,entry);renderDevices();
     }
@@ -238,7 +297,7 @@ $("open").onclick=async()=>{
     const [selected]=await navigator.hid.requestDevice({filters:[adapterFilter()]});
     if (!selected) return;
     if(device?.opened){device.removeEventListener("inputreport",refresh);await device.close();}
-    devices.clear();batteryLevels.clear();renderDevices();diagnostics.clear();renderDiagnostics();renderPin(0,0);
+    devices.clear();batteryLevels.clear();deviceKinds.clear();renderDevices();diagnostics.clear();renderDiagnostics();renderPin(0,0);
     device=selected;await device.open();device.addEventListener("inputreport",refresh);
     $("connection").textContent="Connected to "+device.productName;$("refreshBattery").disabled=false;error("");
   } catch(e){error(e.message);}

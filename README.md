@@ -44,7 +44,7 @@ Run a local static server from this directory:
 
     python -m http.server 8000 --directory web
 
-Open http://localhost:8000 in Chrome or Edge and select the BT2USB adapter. The WebHID vendor interface provides status, pairing start/stop, numeric confirmation, saved device names, connection state and individual unpairing. Names are requested from Bluetooth GAP (Classic remote name or BLE Device Name) and saved when available.
+Open http://localhost:8000 in Chrome or Edge and select the BT2USB adapter. The WebHID vendor interface provides status, pairing start/stop, numeric confirmation, saved device names, device-type icons, connection state and individual unpairing. HID application collections identify keyboards, mice, gamepads and touchpads, and the result is saved for disconnected devices. Names are requested from Bluetooth GAP (Classic remote name or BLE Device Name) and saved when available.
 
 ## Battery level
 
@@ -54,7 +54,7 @@ Protocol references: [Bluetooth Battery Service](https://www.bluetooth.com/speci
 
 ## Optional OLED
 
-SSD1306 128x32 I2C, address 0x3C. GP4 SDA, GP5 SCL, 3V3 VCC, GND GND. It displays BT2USB READY and connected/registered counts, followed by connected device names and available battery percentages (three rows, rotating when more than three devices are connected). Pairing shows BT2USB PAIRING and a passkey when needed. Missing OLED is tolerated.
+SSD1306 128x32 I2C, address 0x3C. GP4 SDA, GP5 SCL, 3V3 VCC, GND GND. It displays BT2USB READY and connected/registered counts, followed by device-type icons, connected device names and available battery percentages (three rows, rotating when more than three devices are connected). Pairing shows BT2USB PAIRING and a passkey when needed. OLED contrast is reduced during normal operation and increased during pairing or PIN confirmation. Missing OLED is tolerated.
 
 ## Build
 
