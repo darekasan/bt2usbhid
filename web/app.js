@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const devices = new Map();
+const deviceRows = new Map();
 const diagnostics = new Map();
+const batteryLevels = new Map();
 const decoder = new TextDecoder();
 let device, busy = false;
 const MAX_REGISTERED_DEVICES=8;
@@ -17,60 +19,127 @@ function adapterFilter() {
 }
 
 function error(message) { $("error").textContent = message; }
-function renderDevices() {
-  const fragment = document.createDocumentFragment();
-  for (const [slot, entry] of [...devices.entries()].sort((a,b)=>a[0]-b[0])) {
-    const row = document.createElement("tr");
-    for (const value of [entry.name || "Unknown device", entry.address, entry.type === 255 ? "Classic" : "BLE",
-      ["Disconnected","Connecting","Connected"][entry.state] || "Unknown"]) {
-      const td = document.createElement("td");
-      td.textContent = value;
-      row.append(td);
-    }
-    const action = document.createElement("td");
-    const button = document.createElement("button");
-    button.className = "remove";
-    button.textContent = "Unpair";
-    button.disabled = false;
-    button.onclick = async () => {
-      if (!window.confirm("Unpair " + (entry.name || entry.address) + "?")) return;
-      const command = new Uint8Array(9);
-      command.set([4, slot, entry.type]);
-      command.set(entry.bytes, 3);
-      await send(command);
-    };
-    action.append(button);
-    if(entry.type===255){
-      const mode=document.createElement("select");
-      mode.setAttribute("aria-label", (entry.name||entry.address)+" Apple HID mode");
-      const labels=["Auto-detect","Magic Mouse (1st generation, battery-powered)","Magic Mouse 2 / USB-C","Standard HID","Magic Trackpad (1st generation, Precision Touchpad)","Magic Trackpad 2 / USB-C (Precision Touchpad)"];
-      labels.forEach((label,index)=>{
-        const option=document.createElement("option");option.value=index;option.textContent=label;mode.append(option);
-      });
-      mode.value=entry.magicMode;
-      mode.onchange=async()=>{
-        const command=new Uint8Array(10);
-        command.set([5,slot,entry.type]);command.set(entry.bytes,3);command[9]=Number(mode.value);
-        await send(command);
-      };
-      action.append(mode);
-      if(entry.magicModel){
-        const detected=document.createElement("small");
-        detected.textContent=entry.magicModel===4?"Magic Trackpad 2 / USB-C detected":entry.magicModel===3?"Magic Trackpad (1st generation) detected":entry.magicModel===1?"Magic Mouse (1st generation) detected":"Magic Mouse 2 / USB-C detected";
-        action.append(detected);
+function renderBattery(slot) {
+  const entry = devices.get(slot);
+  const view = deviceRows.get(slot);
+  if (!entry || !view) return;
+  const reading = batteryLevels.get(slot);
+  const text = entry.state === 2 && reading?.address === entry.address &&
+    reading.type === entry.type && reading.level <= 100 ? reading.level + "%" : "—";
+  if (view.battery.textContent !== text) view.battery.textContent = text;
+  view.battery.title = text === "—" ? "Battery level unavailable" : "";
+}
+
+function createDeviceRow(slot, entry) {
+  const row = document.createElement("tr");
+  const cells = Array.from({length: 5}, () => {
+    const cell = document.createElement("td");
+    row.append(cell);
+    return cell;
+  });
+  cells[4].className = "battery";
+  const action = document.createElement("td");
+  const button = document.createElement("button");
+  button.className = "remove";
+  button.textContent = "Unpair";
+  button.onclick = async () => {
+    const current = devices.get(slot);
+    if (!current || !window.confirm("Unpair " + (current.name || current.address) + "?")) return;
+    const command = new Uint8Array(9);
+    command.set([4, slot, current.type]);
+    command.set(current.bytes, 3);
+    await send(command);
+  };
+  action.append(button);
+  const view = {row, cells, battery: cells[4], address: entry.address, type: entry.type};
+  if (entry.type === 255) {
+    const mode = document.createElement("select");
+    const labels = ["Auto-detect", "Magic Mouse (1st generation, battery-powered)", "Magic Mouse 2 / USB-C", "Standard HID", "Magic Trackpad (1st generation, Precision Touchpad)", "Magic Trackpad 2 / USB-C (Precision Touchpad)"];
+    labels.forEach((label, index) => {
+      const option = document.createElement("option");
+      option.value = index;
+      option.textContent = label;
+      mode.append(option);
+    });
+    mode.value = entry.magicMode;
+    view.magicMode = entry.magicMode;
+    mode.onchange = async () => {
+      const current = devices.get(slot);
+      if (!current || deviceRows.get(slot) !== view) return;
+      const command = new Uint8Array(10);
+      command.set([5, slot, current.type]);
+      command.set(current.bytes, 3);
+      command[9] = Number(mode.value);
+      if (!await send(command) && deviceRows.get(slot) === view) {
+        mode.value = devices.get(slot)?.magicMode ?? view.magicMode;
       }
+    };
+    action.append(mode);
+    const detected = document.createElement("small");
+    action.append(detected);
+    view.mode = mode;
+    view.detected = detected;
+  }
+  row.append(action);
+  return view;
+}
+
+function renderDevices() {
+  const table = $("devices");
+  for (const [slot, view] of deviceRows) {
+    const entry = devices.get(slot);
+    if (!entry || entry.address !== view.address || entry.type !== view.type) {
+      view.row.remove();
+      deviceRows.delete(slot);
     }
-    row.append(action);fragment.append(row);
   }
   if (!devices.size) {
-    const row = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = 5;
-    td.textContent = "No paired devices";
-    row.append(td);fragment.append(row);
+    if (!table.children.length || !table.firstElementChild.dataset.empty) {
+      const row = document.createElement("tr");
+      row.dataset.empty = "true";
+      const cell = document.createElement("td");
+      cell.colSpan = 6;
+      cell.textContent = "No paired devices";
+      row.append(cell);
+      table.replaceChildren(row);
+    }
+    return;
   }
-  $("devices").replaceChildren(fragment);
+  if (table.firstElementChild?.dataset.empty) table.firstElementChild.remove();
+
+  for (const [slot, entry] of [...devices.entries()].sort((a, b) => a[0] - b[0])) {
+    let view = deviceRows.get(slot);
+    if (!view) {
+      view = createDeviceRow(slot, entry);
+      const next = [...deviceRows.entries()].filter(([index]) => index > slot)
+        .sort((a, b) => a[0] - b[0])[0]?.[1].row;
+      table.insertBefore(view.row, next ?? null);
+      deviceRows.set(slot, view);
+    }
+    const values = [entry.name || "Unknown device", entry.address, entry.type === 255 ? "Classic" : "BLE",
+      ["Disconnected", "Connecting", "Connected"][entry.state] || "Unknown"];
+    values.forEach((value, index) => {
+      if (view.cells[index].textContent !== value) view.cells[index].textContent = value;
+    });
+    if (view.mode) {
+      const label = (entry.name || entry.address) + " Apple HID mode";
+      if (view.mode.getAttribute("aria-label") !== label) view.mode.setAttribute("aria-label", label);
+      // Only apply an actual firmware mode change. Unrelated status updates
+      // must not touch the selection while its native dropdown is open.
+      if (view.magicMode !== entry.magicMode) {
+        if (Number(view.mode.value) !== entry.magicMode) view.mode.value = entry.magicMode;
+        view.magicMode = entry.magicMode;
+      }
+      const models = ["", "Magic Mouse (1st generation) detected", "Magic Mouse 2 / USB-C detected",
+        "Magic Trackpad (1st generation) detected", "Magic Trackpad 2 / USB-C detected"];
+      const text = models[entry.magicModel] || "";
+      if (view.detected.textContent !== text) view.detected.textContent = text;
+      view.detected.hidden = !text;
+    }
+    renderBattery(slot);
+  }
 }
+
 function renderDiagnostics() {
   $("diagnostics").textContent = [...diagnostics.entries()].sort((a,b)=>a[0]-b[0]).map(([seq,line])=>seq+" "+line).join("\n") || "Waiting for connection logs";
 }
@@ -106,12 +175,12 @@ function renderPin(pin,flags) {
 function disconnected() {
   device?.removeEventListener("inputreport", refresh);
   device = undefined;
-  devices.clear();
+  devices.clear();batteryLevels.clear();deviceRows.clear();
   $("connection").textContent = "Disconnected";
   $("status").textContent = "Connect the adapter to view its status.";$("capacity").textContent="";
   renderPin(0,0);
   $("devices").replaceChildren();
-  for (const id of ["start","stop","confirm"]) $(id).disabled = true;
+  for (const id of ["start","stop","confirm","refreshBattery"]) $(id).disabled = true;
 }
 function refresh(event) {
   if (event.device !== device || event.reportId !== 1) return;
@@ -128,8 +197,24 @@ function refresh(event) {
     $("stop").disabled = !data.getUint8(2);
     const slot = data.getUint8(9);
     if(slot===0xff){receiveDiagnostic(data);return;}
+    if(slot===0xfe){
+      const index=data.getUint8(10);
+      if(index>=MAX_REGISTERED_DEVICES)return;
+      const level=data.getUint8(11),type=data.getUint8(12);
+      const address=Array.from({length:6},(_,i)=>data.getUint8(13+i).toString(16).padStart(2,"0")).join(":");
+      const previous=batteryLevels.get(index);
+      if(!previous||previous.level!==level||previous.address!==address||previous.type!==type){
+        const entry=devices.get(index);
+        if(entry&&entry.state===2&&entry.address===address&&entry.type===type){
+          batteryLevels.set(index,{level,address,type});
+          renderBattery(index);
+        }
+      }
+      return;
+    }
     if (slot >= MAX_REGISTERED_DEVICES) return;
     if (!data.getUint8(10)) {
+      batteryLevels.delete(slot);
       if (devices.delete(slot)) renderDevices();
       else if (!$("devices").children.length) renderDevices();
       return;
@@ -141,6 +226,7 @@ function refresh(event) {
     const name = decoder.decode(end < 0 ? nameBytes : nameBytes.subarray(0,end));
     const entry = {address,bytes,name,type:data.getUint8(12),state:data.getUint8(11),magicMode:((data.getUint8(10)>>1)&3)|((data.getUint8(10)>>3)&4),magicModel:((data.getUint8(10)>>3)&3)|((data.getUint8(10)>>4)&4)};
     const old = devices.get(slot);
+    if(old&&(old.address!==entry.address||old.type!==entry.type||entry.state!==2))batteryLevels.delete(slot);
     if (!old || old.address!==entry.address || old.name!==entry.name || old.type!==entry.type || old.state!==entry.state || old.magicMode!==entry.magicMode || old.magicModel!==entry.magicModel) {
       devices.set(slot,entry);renderDevices();
     }
@@ -152,9 +238,9 @@ $("open").onclick=async()=>{
     const [selected]=await navigator.hid.requestDevice({filters:[adapterFilter()]});
     if (!selected) return;
     if(device?.opened){device.removeEventListener("inputreport",refresh);await device.close();}
-    devices.clear();renderDevices();diagnostics.clear();renderDiagnostics();renderPin(0,0);
+    devices.clear();batteryLevels.clear();renderDevices();diagnostics.clear();renderDiagnostics();renderPin(0,0);
     device=selected;await device.open();device.addEventListener("inputreport",refresh);
-    $("connection").textContent="Connected to "+device.productName;error("");
+    $("connection").textContent="Connected to "+device.productName;$("refreshBattery").disabled=false;error("");
   } catch(e){error(e.message);}
 };
 async function send(command) {
@@ -171,6 +257,7 @@ $("copyLog").onclick=async()=>{
   try {await navigator.clipboard.writeText($("diagnostics").textContent);$("copyLog").textContent="Copied";}
   catch(e){error(e.message);}
 };
+$("refreshBattery").onclick=()=>send([6]);
 $("start").onclick=()=>send([1]);
 $("stop").onclick=()=>send([2]);
 $("confirm").onclick=()=>send([3]);

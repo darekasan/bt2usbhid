@@ -46,9 +46,15 @@ Run a local static server from this directory:
 
 Open http://localhost:8000 in Chrome or Edge and select the BT2USB adapter. The WebHID vendor interface provides status, pairing start/stop, numeric confirmation, saved device names, connection state and individual unpairing. Names are requested from Bluetooth GAP (Classic remote name or BLE Device Name) and saved when available.
 
+## Battery level
+
+The WebHID device table displays battery percentages when a connected device reports them. BLE devices are queried through the standard Battery Level characteristic (0x2A19), and standard HID Battery Strength input and feature reports are supported. Apple Wireless Keyboard, Magic Keyboard, Magic Mouse and Magic Trackpad can also use reports 0x47 or 0x90. The bridge checks battery levels periodically; the **Refresh battery levels** button requests an immediate update. First-generation Apple pointing devices with report 0x47 use unsolicited reports and explicit refresh because some devices disconnect when polled. Unavailable readings appear as a dash.
+
+Protocol references: [Bluetooth Battery Service](https://www.bluetooth.com/specifications/specs/battery-service-1-1/), [HID Usage Tables](https://www.usb.org/hid), [Apple battery reports over Bluetooth](https://lkml.iu.edu/hypermail/linux/kernel/2607.1/12929.html).
+
 ## Optional OLED
 
-SSD1306 128x32 I2C, address 0x3C. GP4 SDA, GP5 SCL, 3V3 VCC, GND GND. It displays BT2USB READY and connected/registered counts, followed by connected device names (three rows, rotating when more than three devices are connected). Pairing shows BT2USB PAIRING and a passkey when needed. Missing OLED is tolerated.
+SSD1306 128x32 I2C, address 0x3C. GP4 SDA, GP5 SCL, 3V3 VCC, GND GND. It displays BT2USB READY and connected/registered counts, followed by connected device names and available battery percentages (three rows, rotating when more than three devices are connected). Pairing shows BT2USB PAIRING and a passkey when needed. Missing OLED is tolerated.
 
 ## Build
 

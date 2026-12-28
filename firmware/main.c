@@ -17,6 +17,7 @@
 #include "magic_mouse.h"
 #include "trackpad.h"
 #include "hid_input.h"
+#include "battery.h"
 #include "pico/rand.h"
 #include "hci_dump.h"
 #include "iap2_link.h"
@@ -35,7 +36,12 @@
 #define CLASSIC_LISTEN_MS 4000u
 #define CLASSIC_RETRY_MS 6500u
 #define BLE_RETRY_MS 10000u
-typedef struct { bd_addr_t addr; uint8_t type; uint16_t cid,handle; bool used,ready,removing,name_requested,cancelling,new_pairing,probe_hid,found_hid,report_seen,input_seen,classic_keyboard,stratus,iap2_hid; uint32_t connect_deadline; char name[NAME_BYTES+1]; magic_mouse_model_t magic_model;magic_mouse_scroll_t magic_scroll;bool device_id_queried,magic_touch_seen,magic_enable_pending,magic_scroll_seen;uint8_t magic_enable_attempts;uint32_t magic_enable_at,magic_last_input; } peer_t;
+typedef struct { bd_addr_t addr; uint8_t type; uint16_t cid,handle; bool used,ready,removing,name_requested,cancelling,new_pairing,probe_hid,found_hid,report_seen,input_seen,classic_keyboard,stratus,iap2_hid; uint32_t connect_deadline; char name[NAME_BYTES+1]; magic_mouse_model_t magic_model;magic_mouse_scroll_t magic_scroll;bool device_id_queried,magic_touch_seen,magic_enable_pending,magic_scroll_seen;uint8_t magic_enable_attempts;uint32_t magic_enable_at,magic_last_input;
+ bool apple_device,battery_valid,battery_pending,battery_manual,battery_poll_stopped;
+ uint8_t battery_level;
+ uint32_t battery_due,battery_query_deadline;
+ battery_report_t battery_query;
+ } peer_t;
 static peer_t peers[SLOTS];
 #define LOG_CAPACITY 512
 #define LOG_TEXT_BYTES 49
@@ -196,7 +202,8 @@ static int slot(void){for(int i=0;i<SLOTS;i++)if(!peers[i].used)return i;return 
 static peer_t *by_cid(uint16_t cid,bool classic){for(int i=0;i<SLOTS;i++)if(peers[i].used && !peers[i].iap2_hid && (peers[i].type==255)==classic && peers[i].cid==cid)return &peers[i];return NULL;}
 static peer_t *by_handle(uint16_t h){if(h==HCI_CON_HANDLE_INVALID)return NULL;for(int i=0;i<SLOTS;i++)if(peers[i].used&&peers[i].handle==h)return &peers[i];return NULL;}
 static bool known(bd_addr_t a,uint8_t type){for(int i=0;i<SLOTS;i++)if(peers[i].used&&peers[i].type==type&&!memcmp(peers[i].addr,a,6))return true;return false;}
-static void clear(peer_t *p){if(p){if(p->stratus){stratus_restore_security();usb_gamepad_reset();}if(p->type!=255)clear_ble_pin(p->handle);if(classic_pin_display&&p->type==255&&!memcmp(p->addr,classic_pin_addr,6)){classic_pin_display=false;passkey=0;}if(trackpad_owner==(int)(p-peers)){trackpad_release(to_ms_since_boot(get_absolute_time()));trackpad_owner=-1;trackpad_fallback_down=false;}int saved=bond_index(p->addr,p->type);if(saved>=0){uint32_t now=to_ms_since_boot(get_absolute_time());uint32_t retry=now+(p->type==255?CLASSIC_LISTEN_MS:1500u);if((int32_t)(retry-next_attempt[saved])>0)next_attempt[saved]=retry;}if(p->new_pairing&&p->cancelling&&bond_index(p->addr,p->type)<0){if(p->type==255)gap_drop_link_key_for_bd_addr(p->addr);else gap_delete_bonding(p->type,p->addr);}if(pending>=0&&p==&peers[pending])pending=-1;if(classic_pending>=0&&p==&peers[classic_pending])classic_pending=-1;input_state_clear_device((unsigned)(p-peers));memset(p,0,sizeof(*p));}}
+static bool battery_poll_blocked[SLOTS];
+static void clear(peer_t *p){if(p){if(p->type==255&&p->battery_pending){int i=bond_index(p->addr,p->type);if(i>=0)battery_poll_blocked[i]=true;}if(p->stratus){stratus_restore_security();usb_gamepad_reset();}if(p->type!=255)clear_ble_pin(p->handle);if(classic_pin_display&&p->type==255&&!memcmp(p->addr,classic_pin_addr,6)){classic_pin_display=false;passkey=0;}if(trackpad_owner==(int)(p-peers)){trackpad_release(to_ms_since_boot(get_absolute_time()));trackpad_owner=-1;trackpad_fallback_down=false;}int saved=bond_index(p->addr,p->type);if(saved>=0){uint32_t now=to_ms_since_boot(get_absolute_time());uint32_t retry=now+(p->type==255?CLASSIC_LISTEN_MS:1500u);if((int32_t)(retry-next_attempt[saved])>0)next_attempt[saved]=retry;}if(p->new_pairing&&p->cancelling&&bond_index(p->addr,p->type)<0){if(p->type==255)gap_drop_link_key_for_bd_addr(p->addr);else gap_delete_bonding(p->type,p->addr);}if(pending>=0&&p==&peers[pending])pending=-1;if(classic_pending>=0&&p==&peers[classic_pending])classic_pending=-1;input_state_clear_device((unsigned)(p-peers));memset(p,0,sizeof(*p));}}
 static peer_t *by_address(const uint8_t *a,uint8_t type){
  for(int i=0;i<SLOTS;i++)if(peers[i].used&&peers[i].type==type&&!memcmp(peers[i].addr,a,6))return &peers[i];
  return NULL;
@@ -283,7 +290,8 @@ static void device_id_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t si
   }
  }else if(e[0]==SDP_EVENT_QUERY_COMPLETE){
   peer_t *p=by_cid(device_id_cid,true);
-  if(p){char stage[28];snprintf(stage,sizeof(stage),"Device ID %04X:%04X",device_id_vendor,device_id_product);diagnostic(p,stage,sdp_event_query_complete_get_status(e),0);
+  if(p){if(device_id_vendor==0x05ac||device_id_vendor==0x004c)p->apple_device=true;
+   char stage[28];snprintf(stage,sizeof(stage),"Device ID %04X:%04X",device_id_vendor,device_id_product);diagnostic(p,stage,sdp_event_query_complete_get_status(e),0);
    if(magic_keyboard_from_ids(device_id_vendor,device_id_product)){
     p->classic_keyboard=true;diagnostic(p,"Magic Keyboard detected",0,0);
    }
@@ -429,6 +437,7 @@ static void remove_bond(unsigned i,uint8_t type,const uint8_t *addr){
  }
  if(type==255)gap_drop_link_key_for_bd_addr(bonds[i].addr);
  else gap_delete_bonding(bonds[i].type,bonds[i].addr);
+ battery_poll_blocked[i]=false;
  memset(&bonds[i],0,sizeof(bonds[i]));memset(bond_names[i],0,sizeof(bond_names[i]));magic_modes[i]=0;save_bonds();
 }
 static void change_magic_mode(unsigned i,uint8_t type,const uint8_t *addr,uint8_t mode){
@@ -1003,6 +1012,7 @@ static void cancel_pairing(void){
 }
 static void pairing_success(peer_t *p){
  if(!p||!p->ready||p->removing||p->cancelling)return;
+ p->battery_due=to_ms_since_boot(get_absolute_time())+3000;
  if(p->stratus)stratus_restore_security();
  remember(p);
  if(p->new_pairing){p->new_pairing=false;cancel_pairing();}
@@ -1132,6 +1142,78 @@ static void input(peer_t *p,uint8_t service,uint8_t report_id,const uint8_t *des
  if(!p->input_seen&&(event.key||event.mouse||event.movement)){p->input_seen=true;diagnostic(p,event.key?"Keyboard input decoded":"Mouse input decoded",0,0);}
 }
 static bool has_key(bd_addr_t a){link_key_t key;link_key_type_t type=0;return gap_get_link_key_for_bd_addr(a,key,&type);}
+static bool battery_is_apple(const peer_t *p){
+ return p->apple_device||p->magic_model!=MAGIC_MOUSE_NONE||
+        name_contains(p->name,"magic keyboard")||name_contains(p->name,"apple wireless keyboard")||
+        name_contains(p->name,"magic mouse")||name_contains(p->name,"magic trackpad");
+}
+static void battery_update(peer_t *p,uint8_t percent){
+ if(percent>100)return;
+ if(!p->battery_valid||p->battery_level!=percent)diagnostic(p,"Battery level",percent,0);
+ p->battery_level=percent;p->battery_valid=true;
+ p->battery_due=to_ms_since_boot(get_absolute_time())+60000;
+}
+static void battery_hid_input(peer_t *p,const uint8_t *desc,uint16_t len,hid_report_type_t type,const uint8_t *data,uint16_t size){
+ uint8_t percent;
+ if(p&&p->ready&&!p->removing&&battery_decode_report(desc,len,battery_is_apple(p),type,data,size,&percent))battery_update(p,percent);
+}
+static void battery_gatt_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
+ (void)channel;(void)size;
+ if(type!=HCI_EVENT_PACKET)return;
+ if(e[0]==GATT_EVENT_CHARACTERISTIC_VALUE_QUERY_RESULT){
+  peer_t *p=by_handle(gatt_event_characteristic_value_query_result_get_handle(e));
+  if(p&&p->battery_pending&&p->type!=255&&gatt_event_characteristic_value_query_result_get_value_length(e)==1)
+   battery_update(p,gatt_event_characteristic_value_query_result_get_value(e)[0]);
+ }else if(e[0]==GATT_EVENT_QUERY_COMPLETE){
+  peer_t *p=by_handle(gatt_event_query_complete_get_handle(e));
+  if(p&&p->type!=255&&p->battery_pending){
+   p->battery_pending=false;
+   if(!p->battery_valid)p->battery_due=to_ms_since_boot(get_absolute_time())+300000;
+  }
+ }
+}
+static void refresh_batteries(void){
+ uint32_t now=to_ms_since_boot(get_absolute_time());
+ for(int i=0;i<SLOTS;i++)if(peers[i].ready&&!peers[i].battery_pending){
+  peers[i].battery_due=now;peers[i].battery_manual=true;
+ }
+}
+static void service_batteries(uint32_t now){
+ for(int i=0;i<SLOTS;i++){
+  peer_t *p=&peers[i];
+  if(!p->ready||p->removing||p->cancelling||p->iap2_hid)continue;
+  if(p->battery_pending){
+   if((int32_t)(now-p->battery_query_deadline)>=0){
+    p->battery_pending=false;p->battery_poll_stopped=true;
+    diagnostic(p,"Battery query timeout",0,0);
+   }
+   continue;
+  }
+  if((int32_t)(now-p->battery_due)<0||p->battery_poll_stopped)continue;
+  if(pairing||inquiry||pending>=0||classic_pending>=0||stratus_probe.active)continue;
+  if(p->type!=255){
+   if(!gatt_client_is_ready(p->handle))continue;
+   if(gatt_client_read_value_of_characteristics_by_uuid16(battery_gatt_event,p->handle,1,0xffff,0x2a19))continue;
+  }else{
+   if(device_id_cid==p->cid)continue;
+   const uint8_t *desc=hid_descriptor_storage_get_descriptor_data(p->cid);
+   uint16_t len=hid_descriptor_storage_get_descriptor_len(p->cid);
+   battery_report_t report;
+   if(!battery_find_report(desc,len,battery_is_apple(p),&report)){p->battery_due=now+60000;continue;}
+   int saved=bond_index(p->addr,p->type);
+   // Some first-generation Apple pointing devices disconnect after GET_REPORT.
+   // Use their unsolicited reports and only query explicitly on request.
+   bool legacy_pointer=battery_is_apple(p)&&report.id==0x47&&!p->classic_keyboard;
+   if((legacy_pointer&&!p->battery_manual)||(saved>=0&&battery_poll_blocked[saved]))continue;
+   if(p->magic_enable_pending||(p->magic_model!=MAGIC_MOUSE_NONE&&p->magic_enable_attempts<2&&!p->magic_touch_seen))continue;
+   if(hid_host_send_get_report(p->cid,report.type,report.id))continue;
+   p->battery_query=report;
+  }
+  p->battery_pending=true;p->battery_manual=false;
+  p->battery_query_deadline=now+5000;p->battery_due=now+60000;
+  return;
+ }
+}
 static void classic_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
  (void)channel;(void)size;if(type!=HCI_EVENT_PACKET||e[0]!=HCI_EVENT_HID_META)return;
  uint8_t sub=hci_event_hid_meta_get_subevent_code(e);
@@ -1153,8 +1235,21 @@ static void classic_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size
  }
  pairing_success(p);if(classic_pending>=0&&p==&peers[classic_pending])classic_pending=-1;}}return;}
  if(sub==HID_SUBEVENT_CONNECTION_CLOSED){clear(by_cid(hid_subevent_connection_closed_get_hid_cid(e),true));return;}
+ if(sub==HID_SUBEVENT_GET_REPORT_RESPONSE){
+  peer_t *p=by_cid(hid_subevent_get_report_response_get_hid_cid(e),true);
+  if(p&&p->battery_pending){
+   p->battery_pending=false;
+   uint8_t status=hid_subevent_get_report_response_get_handshake_status(e);
+   uint16_t len=hid_subevent_get_report_response_get_report_len(e);
+   const uint8_t *report=hid_subevent_get_report_response_get_report(e);
+   if(!status&&size>=8&&len<=size-8)
+    battery_hid_input(p,hid_descriptor_storage_get_descriptor_data(p->cid),hid_descriptor_storage_get_descriptor_len(p->cid),p->battery_query.type,report,len);
+   else diagnostic(p,"Battery query failed",status,0);
+  }
+  return;
+ }
  if(sub==HID_SUBEVENT_SET_REPORT_RESPONSE){peer_t *p=by_cid(hid_subevent_set_report_response_get_hid_cid(e),true);if(p&&p->magic_enable_pending){uint8_t status=hid_subevent_set_report_response_get_handshake_status(e);p->magic_enable_pending=false;diagnostic(p,"Magic enable response",status,0);if(!status||p->magic_touch_seen)p->magic_enable_attempts=2;else p->magic_enable_at=to_ms_since_boot(get_absolute_time())+500;}return;}
- if(sub==HID_SUBEVENT_REPORT){uint16_t cid=hid_subevent_report_get_hid_cid(e);const uint8_t *r=hid_subevent_report_get_report(e);uint16_t n=hid_subevent_report_get_report_len(e);if(n>1&&r[0]==0xa1){peer_t *p=by_cid(cid,true);if(p&&!p->report_seen){p->report_seen=true;diagnostic(p,"Classic input report",r[1],n-1);}if(magic_input(p,r+1,n-1))return;const uint8_t *desc=hid_descriptor_storage_get_descriptor_data(cid);uint16_t len=hid_descriptor_storage_get_descriptor_len(cid);if(p&&p->stratus){
+ if(sub==HID_SUBEVENT_REPORT){uint16_t cid=hid_subevent_report_get_hid_cid(e);const uint8_t *r=hid_subevent_report_get_report(e);uint16_t n=hid_subevent_report_get_report_len(e);if(n>1&&r[0]==0xa1){peer_t *p=by_cid(cid,true);if(p&&!p->report_seen){p->report_seen=true;diagnostic(p,"Classic input report",r[1],n-1);}const uint8_t *desc=hid_descriptor_storage_get_descriptor_data(cid);uint16_t len=hid_descriptor_storage_get_descriptor_len(cid);battery_hid_input(p,desc,len,HID_REPORT_TYPE_INPUT,r+1,n-1);if(magic_input(p,r+1,n-1))return;if(p&&p->stratus){
  if(stratus_hid_log_count<12){
   stratus_hid_log_count++;diagnostic(p,"Stratus HID report",r[1],n-1);stratus_dump("PAD",r+1,n-1,64);
  }
@@ -1181,6 +1276,7 @@ static void ble_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
   // HIDS host always inserts a report ID byte, even for maps without Report ID.
   // The generic parser expects that byte only when the report map declares IDs.
   uint8_t report_id=gattservice_subevent_hid_report_get_report_id(e);if(!btstack_hid_report_id_declared(desc,desc_len)){report++;len--;report_id=0;}
+  battery_hid_input(p,desc,desc_len,HID_REPORT_TYPE_INPUT,report,len);
   input(p,idx,report_id,desc,desc_len,report,len);
   break;}
  }
@@ -1370,7 +1466,8 @@ static void hci_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
   if(classic_attempted&&!memcmp(a,last_classic_attempt,6)&&to_ms_since_boot(get_absolute_time())-last_classic_attempt_at<5000)break;
   connect_peer(a,255);
   peer_t *p=by_address(a,255);
-  if(p)p->classic_keyboard=(cod&0x40)!=0||apple_keyboard||name_contains(name,"magic keyboard");
+  if(p){p->classic_keyboard=(cod&0x40)!=0||apple_keyboard||name_contains(name,"magic keyboard");
+   p->apple_device=has_id&&(vendor==0x05ac||vendor==0x004c);}
   if(name[0])set_name(p,(const uint8_t*)name,strlen(name));
   if(apple_keyboard&&p)diagnostic(p,"Magic Keyboard detected",0,0);
   identify_magic_mouse(p,apple_pointer);
@@ -1510,7 +1607,7 @@ static void erase_all_pairings(void){
   le_device_db_info(i,&type,address,NULL);
   if(type!=BD_ADDR_TYPE_UNKNOWN)gap_delete_bonding(type,address);
  }
- const char *names[1]={NULL};oled_status(0,0,false,0,false,names);
+ const char *names[1]={NULL};oled_status(0,0,false,0,false,names,NULL);
  cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,0);
  watchdog_reboot(0,0,0);
  while(1)tight_loop_contents();
@@ -1537,6 +1634,15 @@ void bridge_status(uint8_t *data){
  memset(data,0,64);
  data[0]=2;data[1]=count();data[2]=pairing;data[3]=(pending>=0||classic_pending>=0||stratus_probe.active)|(registered_count()<<1);data[4]=pairing_pin_flags();
  little_endian_store_32(data,5,passkey);
+ if((page%4)==1){
+  data[9]=0xfe;data[10]=(uint8_t)i;data[11]=0xff;
+  if(bonds[i].valid){
+   peer_t *p=by_address(bonds[i].addr,bonds[i].type);
+   if(p&&p->ready&&p->battery_valid)data[11]=p->battery_level;
+   data[12]=bonds[i].type;memcpy(data+13,bonds[i].addr,6);
+  }
+  return;
+ }
  if((page%4)!=0&&diagnostic_sequence){
   static uint32_t next_unsent=1,replay_cursor=1;
   uint32_t oldest=diagnostic_sequence>=LOG_CAPACITY?diagnostic_sequence-LOG_CAPACITY+1:1;
@@ -1595,11 +1701,11 @@ int main(void){
  if(watchdog_caused_reboot())diagnostic(NULL,"Watchdog reboot",0,0);watchdog_enable(5000,true);
  uint32_t tick=0,button_down_at=0;bool prev=false;
  while(1){watchdog_update();usb_task();usb_send();cyw43_arch_poll();usb_task();uint32_t now=to_ms_since_boot(get_absolute_time());
-  if(command&&(int32_t)(now-command_due)>=0){uint8_t action=command;command=0;if(action==1)start_pairing();if(action==2)cancel_pairing();if(action==3&&pin_handle!=HCI_CON_HANDLE_INVALID){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}if(action==4)remove_bond(command_slot,command_type,command_addr);if(action==5)change_magic_mode(command_slot,command_type,command_addr,command_magic_mode);}
+  if(command&&(int32_t)(now-command_due)>=0){uint8_t action=command;command=0;if(action==1)start_pairing();if(action==2)cancel_pairing();if(action==3&&pin_handle!=HCI_CON_HANDLE_INVALID){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}if(action==4)remove_bond(command_slot,command_type,command_addr);if(action==5)change_magic_mode(command_slot,command_type,command_addr,command_magic_mode);if(action==6)refresh_batteries();}
   if(pairing&&(int32_t)(now-deadline)>=0)cancel_pairing();
   check_attempts(now);
-  if((int32_t)(now-retry_at)>=0){retry_at=now+100;service_magic_mouse(now);reconnect(now);request_names();}
-  if(now>=tick){tick=now+100;bool pressed=bootsel();if(pressed&&!prev)button_down_at=now;if(!pressed&&prev){if(now-button_down_at>=5000&&working)erase_all_pairings();else if(pin_handle!=HCI_CON_HANDLE_INVALID&&now-button_down_at>=800){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}else if(pairing)cancel_pairing();else start_pairing();}prev=pressed;cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,pairing?(now/250)%2:count()>0);const char *names[SLOTS];char fallback[SLOTS][18];unsigned connected=0,registered=0;for(int i=0;i<SLOTS;i++){registered+=bonds[i].valid;if(peers[i].ready){snprintf(fallback[i],sizeof(fallback[i]),"%s",bd_addr_to_str(peers[i].addr));names[connected++]=peers[i].name[0]?peers[i].name:fallback[i];}}oled_status(connected,registered,pairing,passkey,pairing_pin_flags(),names);}
+  if((int32_t)(now-retry_at)>=0){retry_at=now+100;service_magic_mouse(now);reconnect(now);request_names();service_batteries(now);}
+  if(now>=tick){tick=now+100;bool pressed=bootsel();if(pressed&&!prev)button_down_at=now;if(!pressed&&prev){if(now-button_down_at>=5000&&working)erase_all_pairings();else if(pin_handle!=HCI_CON_HANDLE_INVALID&&now-button_down_at>=800){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}else if(pairing)cancel_pairing();else start_pairing();}prev=pressed;cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,pairing?(now/250)%2:count()>0);const char *names[SLOTS];uint8_t battery_levels[SLOTS];char fallback[SLOTS][18];unsigned connected=0,registered=0;for(int i=0;i<SLOTS;i++){registered+=bonds[i].valid;if(peers[i].ready){snprintf(fallback[i],sizeof(fallback[i]),"%s",bd_addr_to_str(peers[i].addr));names[connected]=peers[i].name[0]?peers[i].name:fallback[i];battery_levels[connected]=peers[i].battery_valid?peers[i].battery_level:0xff;connected++;}}oled_status(connected,registered,pairing,passkey,pairing_pin_flags(),names,battery_levels);}
  }
 }
 

@@ -30,7 +30,7 @@ Raspberry Pi Pico 2 W を使った Bluetooth 入力機器の USB 変換アダプ
 | SDA | GP4（物理ピン6） |
 | SCL | GP5（物理ピン7） |
 
-I2C アドレスは 0x3C です。OLED がなくても動作します。
+I2C アドレスは 0x3C です。OLED がなくても動作します。OLEDには接続数、登録数、接続中の機器名と取得できた電池残量を表示します。
 
 ## ビルドと書き込み
 
@@ -66,6 +66,10 @@ OLED がない場合は BLE の番号確認が自動承認されます。PIN を
     python -m http.server 8000 --directory web
 
 Chrome または Edge で [http://localhost:8000](http://localhost:8000) を開き、アダプタを接続します。設定は USB 経由で行われます。Wi-Fi は不要です。
+
+## 電池残量
+
+WebUIの登録機器一覧に電池残量を表示します。BLEの標準Battery Service、HIDのBattery Strengthレポート、Apple機器の0x47および0x90レポートに対応しています。通常は自動更新され、**Refresh battery levels** で手動更新もできます。初期型Magic Mouse・Magic Trackpadは取得要求で切断される場合があるため、自発的な通知または手動更新を使用します。取得できない場合は「—」を表示します。
 
 ## 検証状況
 

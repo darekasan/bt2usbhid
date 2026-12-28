@@ -25,7 +25,7 @@ include(pico_sdk_import.cmake)
 project(bt2usbhid C CXX ASM)
 set(PICO_MBEDTLS_CONFIG_FILE "stratus_mbedtls_config.h")
 pico_sdk_init()
-add_executable(bt2usbhid firmware/main.c firmware/usb.c firmware/oled.c firmware/input_state.c firmware/magic_mouse.c firmware/trackpad.c firmware/hid_input.c firmware/gamepad.c firmware/xinput_usb.c firmware/iap2_link.c firmware/iap2_hid.c firmware/stratus_auth.c)
+add_executable(bt2usbhid firmware/main.c firmware/usb.c firmware/oled.c firmware/input_state.c firmware/magic_mouse.c firmware/trackpad.c firmware/hid_input.c firmware/battery.c firmware/gamepad.c firmware/xinput_usb.c firmware/iap2_link.c firmware/iap2_hid.c firmware/stratus_auth.c)
 pico_btstack_make_gatt_header(bt2usbhid PRIVATE "${CMAKE_CURRENT_LIST_DIR}/firmware/host.gatt")
 target_include_directories(bt2usbhid PRIVATE firmware)
 target_compile_definitions(bt2usbhid PRIVATE
