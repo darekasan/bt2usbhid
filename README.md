@@ -48,7 +48,7 @@ Open http://localhost:8000 in Chrome or Edge and select the BT2USB adapter. The 
 
 ## Battery level
 
-The WebHID device table displays battery percentages when a connected device reports them. BLE devices are queried through the standard Battery Level characteristic (0x2A19), and standard HID Battery Strength input and feature reports are supported. Apple Wireless Keyboard, Magic Keyboard, Magic Mouse and Magic Trackpad can also use reports 0x47 or 0x90. The bridge checks battery levels periodically; the **Refresh battery levels** button requests an immediate update. First-generation Apple pointing devices with report 0x47 use unsolicited reports and explicit refresh because some devices disconnect when polled. Unavailable readings appear as a dash.
+The WebHID device table displays battery percentages when a connected device reports them. BLE devices are queried through the standard Battery Level characteristic (0x2A19), and standard HID Battery Strength input and feature reports are supported. Apple Wireless Keyboard, Magic Keyboard, Magic Mouse and Magic Trackpad can also use reports 0x47 or 0x90. The bridge checks battery levels periodically; the **Refresh battery levels** button requests an immediate update. First-generation Apple pointing devices are also queried automatically. If a Classic HID battery request times out or disconnects a device, further polling of that device is suspended until the bridge restarts. Unavailable readings appear as a dash.
 
 Protocol references: [Bluetooth Battery Service](https://www.bluetooth.com/specifications/specs/battery-service-1-1/), [HID Usage Tables](https://www.usb.org/hid), [Apple battery reports over Bluetooth](https://lkml.iu.edu/hypermail/linux/kernel/2607.1/12929.html).
 

@@ -37,7 +37,7 @@
 #define CLASSIC_RETRY_MS 6500u
 #define BLE_RETRY_MS 10000u
 typedef struct { bd_addr_t addr; uint8_t type; uint16_t cid,handle; bool used,ready,removing,name_requested,cancelling,new_pairing,probe_hid,found_hid,report_seen,input_seen,classic_keyboard,stratus,iap2_hid; uint32_t connect_deadline; char name[NAME_BYTES+1]; magic_mouse_model_t magic_model;magic_mouse_scroll_t magic_scroll;bool device_id_queried,magic_touch_seen,magic_enable_pending,magic_scroll_seen;uint8_t magic_enable_attempts;uint32_t magic_enable_at,magic_last_input;
- bool apple_device,battery_valid,battery_pending,battery_manual,battery_poll_stopped;
+ bool apple_device,battery_valid,battery_pending,battery_poll_stopped;
  uint8_t battery_level,device_kinds;
  uint32_t battery_due,battery_query_deadline;
  battery_report_t battery_query;
@@ -1190,7 +1190,7 @@ static void battery_gatt_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t
 static void refresh_batteries(void){
  uint32_t now=to_ms_since_boot(get_absolute_time());
  for(int i=0;i<SLOTS;i++)if(peers[i].ready&&!peers[i].battery_pending){
-  peers[i].battery_due=now;peers[i].battery_manual=true;
+  peers[i].battery_due=now;
  }
 }
 static void service_batteries(uint32_t now){
@@ -1199,16 +1199,22 @@ static void service_batteries(uint32_t now){
   if(!p->ready||p->removing||p->cancelling||p->iap2_hid)continue;
   if(p->battery_pending){
    if((int32_t)(now-p->battery_query_deadline)>=0){
-    p->battery_pending=false;p->battery_poll_stopped=true;
+    p->battery_pending=false;
+    if(p->type==255){
+     p->battery_poll_stopped=true;
+     int saved=bond_index(p->addr,p->type);
+     if(saved>=0)battery_poll_blocked[saved]=true;
+    }else p->battery_due=now+60000;
     diagnostic(p,"Battery query timeout",0,0);
    }
    continue;
   }
   if((int32_t)(now-p->battery_due)<0||p->battery_poll_stopped)continue;
-  if(pairing||inquiry||pending>=0||classic_pending>=0||stratus_probe.active)continue;
+  if(pairing||inquiry)continue;
   if(p->type!=255){
    if(!gatt_client_is_ready(p->handle))continue;
    if(gatt_client_read_value_of_characteristics_by_uuid16(battery_gatt_event,p->handle,1,0xffff,0x2a19))continue;
+   diagnostic(p,"Battery BAS query",0,0);
   }else{
    if(device_id_cid==p->cid)continue;
    const uint8_t *desc=hid_descriptor_storage_get_descriptor_data(p->cid);
@@ -1216,15 +1222,14 @@ static void service_batteries(uint32_t now){
    battery_report_t report;
    if(!battery_find_report(desc,len,battery_is_apple(p),&report)){p->battery_due=now+60000;continue;}
    int saved=bond_index(p->addr,p->type);
-   // Some first-generation Apple pointing devices disconnect after GET_REPORT.
-   // Use their unsolicited reports and only query explicitly on request.
-   bool legacy_pointer=battery_is_apple(p)&&report.id==0x47&&!p->classic_keyboard;
-   if((legacy_pointer&&!p->battery_manual)||(saved>=0&&battery_poll_blocked[saved]))continue;
-   if(p->magic_enable_pending||(p->magic_model!=MAGIC_MOUSE_NONE&&p->magic_enable_attempts<2&&!p->magic_touch_seen))continue;
+   // Avoid repeating a control request if it caused a timeout or disconnect.
+   if(saved>=0&&battery_poll_blocked[saved])continue;
+   if(p->magic_enable_pending)continue;
    if(hid_host_send_get_report(p->cid,report.type,report.id))continue;
    p->battery_query=report;
+   diagnostic(p,"Battery HID query",report.type,report.id);
   }
-  p->battery_pending=true;p->battery_manual=false;
+  p->battery_pending=true;
   p->battery_query_deadline=now+5000;p->battery_due=now+60000;
   return;
  }
@@ -1258,9 +1263,10 @@ static void classic_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size
    uint8_t status=hid_subevent_get_report_response_get_handshake_status(e);
    uint16_t len=hid_subevent_get_report_response_get_report_len(e);
    const uint8_t *report=hid_subevent_get_report_response_get_report(e);
-   if(!status&&size>=8&&len<=size-8)
+   if(!status&&size>=8&&len<=size-8){
+    diagnostic(p,"Battery HID response",len?report[0]:0,len);
     battery_hid_input(p,hid_descriptor_storage_get_descriptor_data(p->cid),hid_descriptor_storage_get_descriptor_len(p->cid),p->battery_query.type,report,len);
-   else diagnostic(p,"Battery query failed",status,0);
+   }else diagnostic(p,"Battery query failed",status,0);
   }
   return;
  }
@@ -1726,7 +1732,7 @@ int main(void){
   if(command&&(int32_t)(now-command_due)>=0){uint8_t action=command;command=0;if(action==1)start_pairing();if(action==2)cancel_pairing();if(action==3&&pin_handle!=HCI_CON_HANDLE_INVALID){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}if(action==4)remove_bond(command_slot,command_type,command_addr);if(action==5)change_magic_mode(command_slot,command_type,command_addr,command_magic_mode);if(action==6)refresh_batteries();}
   if(pairing&&(int32_t)(now-deadline)>=0)cancel_pairing();
   check_attempts(now);
-  if((int32_t)(now-retry_at)>=0){retry_at=now+100;service_magic_mouse(now);reconnect(now);request_names();service_batteries(now);}
+  if((int32_t)(now-retry_at)>=0){retry_at=now+100;service_magic_mouse(now);service_batteries(now);reconnect(now);request_names();}
   if(now>=tick){tick=now+100;bool pressed=bootsel();if(pressed&&!prev)button_down_at=now;if(!pressed&&prev){if(now-button_down_at>=5000&&working)erase_all_pairings();else if(pin_handle!=HCI_CON_HANDLE_INVALID&&now-button_down_at>=800){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}else if(pairing)cancel_pairing();else start_pairing();}prev=pressed;cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,pairing?(now/250)%2:count()>0);const char *names[SLOTS];uint8_t battery_levels[SLOTS],device_kinds[SLOTS];char fallback[SLOTS][18];unsigned connected=0,registered=0;for(int i=0;i<SLOTS;i++){registered+=bonds[i].valid;if(peers[i].ready){snprintf(fallback[i],sizeof(fallback[i]),"%s",bd_addr_to_str(peers[i].addr));names[connected]=peers[i].name[0]?peers[i].name:fallback[i];battery_levels[connected]=peers[i].battery_valid?peers[i].battery_level:0xff;device_kinds[connected]=peers[i].device_kinds;connected++;}}oled_status(connected,registered,pairing,passkey,pairing_pin_flags(),names,battery_levels,device_kinds);}
  }
 }

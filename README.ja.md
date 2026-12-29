@@ -69,7 +69,7 @@ Chrome または Edge で [http://localhost:8000](http://localhost:8000) を開�
 
 ## 電池残量
 
-WebUIの登録機器一覧に電池残量を表示します。BLEの標準Battery Service、HIDのBattery Strengthレポート、Apple機器の0x47および0x90レポートに対応しています。通常は自動更新され、**Refresh battery levels** で手動更新もできます。初期型Magic Mouse・Magic Trackpadは取得要求で切断される場合があるため、自発的な通知または手動更新を使用します。取得できない場合は「—」を表示します。
+WebUIの登録機器一覧に電池残量を表示します。BLEの標準Battery Service、HIDのBattery Strengthレポート、Apple機器の0x47および0x90レポートに対応しています。通常は自動更新され、**Refresh battery levels** で手動更新もできます。初期型Magic Mouse・Magic Trackpadも自動取得します。Classic HIDの取得要求がタイムアウトしたり機器が切断された場合、その機器の自動取得はアダプタ再起動まで停止します。取得できない場合は「—」を表示します。
 
 ## 検証状況
 
