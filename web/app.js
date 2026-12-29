@@ -221,6 +221,7 @@ function renderPin(pin,flags) {
   if($("pinCode").textContent!==code)$("pinCode").textContent=code;
   const message=visible?instructions:"";
   if($("pinInstructions").textContent!==message)$("pinInstructions").textContent=message;
+  $("confirm").hidden=!confirm;
   $("confirm").disabled=!confirm;
 }
 

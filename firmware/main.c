@@ -114,19 +114,16 @@ static uint32_t next_attempt[SLOTS]; static bool resolving_advertisement; static
 
 static uint8_t command, command_slot, command_type, command_addr[6], command_magic_mode;
 
-// Status byte 4: bit 0 numeric confirmation, bit 1 six-digit entry,
- // bit 2 fixed four-digit legacy PIN.
-static uint16_t pin_handle=HCI_CON_HANDLE_INVALID;
+// Status byte 4: bit 0 reserved, bit 1 six-digit entry,
+// bit 2 fixed four-digit legacy PIN.
 static uint16_t ble_pin_handle=HCI_CON_HANDLE_INVALID;
 static bool classic_pin_display,classic_fixed_pin;
 static uint8_t pairing_pin_flags(void){
- return (pin_handle!=HCI_CON_HANDLE_INVALID?1:0)|
-        ((classic_pin_display&&!classic_fixed_pin)||ble_pin_handle!=HCI_CON_HANDLE_INVALID?2:0)|
+ return ((classic_pin_display&&!classic_fixed_pin)||ble_pin_handle!=HCI_CON_HANDLE_INVALID?2:0)|
         (classic_pin_display&&classic_fixed_pin?4:0);
 }
 static void clear_ble_pin(uint16_t handle){
  if(handle==HCI_CON_HANDLE_INVALID)return;
- if(pin_handle==handle){pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;}
  if(ble_pin_handle==handle){ble_pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;}
 }
 static bd_addr_t classic_pin_addr;
@@ -1007,8 +1004,7 @@ static void search(void){
 static void cancel_pairing(void){
  pairing=false;stop_search();
  if(stratus_probe.active)stratus_probe.cancelled=true;
- uint16_t confirmation=pin_handle;pin_handle=ble_pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;classic_pin_display=false;
- if(confirmation!=HCI_CON_HANDLE_INVALID)sm_bonding_decline(confirmation);
+ ble_pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;classic_pin_display=false;
  for(int i=0;i<SLOTS;i++){
   peer_t *p=&peers[i];
   if(!p->used||p->ready||!p->new_pairing||p->cancelling)continue;
@@ -1359,7 +1355,7 @@ static void security(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
   }
   break;}
  case SM_EVENT_PASSKEY_DISPLAY_CANCEL:clear_ble_pin(handle);break;
- case SM_EVENT_NUMERIC_COMPARISON_REQUEST:{peer_t *p=by_handle(handle);diagnostic(p,"SM numeric compare",0,0);if(p&&(p->cancelling||p->probe_hid))sm_bonding_decline(handle);else if(!oled_present()){sm_numeric_comparison_confirm(handle);}else{passkey=sm_event_numeric_comparison_request_get_passkey(e);pin_handle=handle;}break;}
+ case SM_EVENT_NUMERIC_COMPARISON_REQUEST:{peer_t *p=by_handle(handle);diagnostic(p,"SM numeric compare",0,0);if(p&&(p->cancelling||p->probe_hid))sm_bonding_decline(handle);else sm_numeric_comparison_confirm(handle);break;}
  case SM_EVENT_PAIRING_COMPLETE:case SM_EVENT_REENCRYPTION_COMPLETE:{
  clear_ble_pin(handle);
  peer_t *p=by_handle(handle);if(!p||p->cancelling||p->removing||p->probe_hid)break;
@@ -1626,7 +1622,7 @@ static void hci_event(uint8_t type,uint16_t channel,uint8_t *e,uint16_t size){
  }
 }
 static void erase_all_pairings(void){
- pairing=false;stop_search();pin_handle=ble_pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;classic_pin_display=false;
+ pairing=false;stop_search();ble_pin_handle=HCI_CON_HANDLE_INVALID;passkey=0;classic_pin_display=false;
  memset(bonds,0,sizeof(bonds));memset(bond_names,0,sizeof(bond_names));memset(magic_modes,0,sizeof(magic_modes));memset(bond_kinds,0,sizeof(bond_kinds));save_bonds();
  gap_delete_all_link_keys();
  for(int i=0;i<le_device_db_max_count();i++){
@@ -1729,11 +1725,11 @@ int main(void){
  if(watchdog_caused_reboot())diagnostic(NULL,"Watchdog reboot",0,0);watchdog_enable(5000,true);
  uint32_t tick=0,button_down_at=0;bool prev=false;
  while(1){watchdog_update();usb_task();usb_send();cyw43_arch_poll();usb_task();uint32_t now=to_ms_since_boot(get_absolute_time());
-  if(command&&(int32_t)(now-command_due)>=0){uint8_t action=command;command=0;if(action==1)start_pairing();if(action==2)cancel_pairing();if(action==3&&pin_handle!=HCI_CON_HANDLE_INVALID){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}if(action==4)remove_bond(command_slot,command_type,command_addr);if(action==5)change_magic_mode(command_slot,command_type,command_addr,command_magic_mode);if(action==6)refresh_batteries();}
+  if(command&&(int32_t)(now-command_due)>=0){uint8_t action=command;command=0;if(action==1)start_pairing();if(action==2)cancel_pairing();if(action==4)remove_bond(command_slot,command_type,command_addr);if(action==5)change_magic_mode(command_slot,command_type,command_addr,command_magic_mode);if(action==6)refresh_batteries();}
   if(pairing&&(int32_t)(now-deadline)>=0)cancel_pairing();
   check_attempts(now);
   if((int32_t)(now-retry_at)>=0){retry_at=now+100;service_magic_mouse(now);service_batteries(now);reconnect(now);request_names();}
-  if(now>=tick){tick=now+100;bool pressed=bootsel();if(pressed&&!prev)button_down_at=now;if(!pressed&&prev){if(now-button_down_at>=5000&&working)erase_all_pairings();else if(pin_handle!=HCI_CON_HANDLE_INVALID&&now-button_down_at>=800){uint16_t handle=pin_handle;clear_ble_pin(handle);sm_numeric_comparison_confirm(handle);}else if(pairing)cancel_pairing();else start_pairing();}prev=pressed;cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,pairing?(now/250)%2:count()>0);const char *names[SLOTS];uint8_t battery_levels[SLOTS],device_kinds[SLOTS];char fallback[SLOTS][18];unsigned connected=0,registered=0;for(int i=0;i<SLOTS;i++){registered+=bonds[i].valid;if(peers[i].ready){snprintf(fallback[i],sizeof(fallback[i]),"%s",bd_addr_to_str(peers[i].addr));names[connected]=peers[i].name[0]?peers[i].name:fallback[i];battery_levels[connected]=peers[i].battery_valid?peers[i].battery_level:0xff;device_kinds[connected]=peers[i].device_kinds;connected++;}}oled_status(connected,registered,pairing,passkey,pairing_pin_flags(),names,battery_levels,device_kinds);}
+  if(now>=tick){tick=now+100;bool pressed=bootsel();if(pressed&&!prev)button_down_at=now;if(!pressed&&prev){if(now-button_down_at>=5000&&working)erase_all_pairings();else if(pairing)cancel_pairing();else start_pairing();}prev=pressed;cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN,pairing?(now/250)%2:count()>0);const char *names[SLOTS];uint8_t battery_levels[SLOTS],device_kinds[SLOTS];char fallback[SLOTS][18];unsigned connected=0,registered=0;for(int i=0;i<SLOTS;i++){registered+=bonds[i].valid;if(peers[i].ready){snprintf(fallback[i],sizeof(fallback[i]),"%s",bd_addr_to_str(peers[i].addr));names[connected]=peers[i].name[0]?peers[i].name:fallback[i];battery_levels[connected]=peers[i].battery_valid?peers[i].battery_level:0xff;device_kinds[connected]=peers[i].device_kinds;connected++;}}oled_status(connected,registered,pairing,passkey,pairing_pin_flags(),names,battery_levels,device_kinds);}
  }
 }
 

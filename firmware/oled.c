@@ -8,7 +8,6 @@
 #define OLED_CONTRAST_PAIRING 0xcfu
 static bool present;
 static uint8_t current_contrast;
-bool oled_present(void){return present;}
 static void send(uint8_t control,const uint8_t *data,unsigned n){uint8_t b[129];b[0]=control;memcpy(b+1,data,n);if(i2c_write_timeout_us(i2c0,0x3c,b,n+1,false,10000)!=(int)(n+1))present=false;}
 void oled_init(void){i2c_init(i2c0,400000);gpio_set_function(4,GPIO_FUNC_I2C);gpio_set_function(5,GPIO_FUNC_I2C);gpio_pull_up(4);gpio_pull_up(5);present=true;current_contrast=OLED_CONTRAST_IDLE;const uint8_t init[]={0xae,0xd5,0x80,0xa8,31,0xd3,0,0x40,0x8d,0x14,0x20,0,0xa1,0xc8,0xda,2,0x81,OLED_CONTRAST_IDLE,0xd9,0xf1,0xdb,0x40,0xa4,0xa6,0xaf};send(0,init,sizeof(init));}
 static const uint8_t digits[10][5]={{62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},{24,20,18,127,16},{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},{54,73,73,73,54},{6,73,73,41,30}};

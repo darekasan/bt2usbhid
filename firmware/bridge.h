@@ -5,7 +5,6 @@ void bridge_command(const uint8_t *data, uint16_t len);
 void bridge_status(uint8_t *data);
 void bridge_usb_diagnostic(const char *stage,uint8_t status,uint8_t reason);
 void oled_init(void);
-bool oled_present(void);
 void oled_status(unsigned connected,unsigned registered,bool pairing,unsigned passkey,uint8_t pin_flags,const char *const *names,const uint8_t *battery_levels,const uint8_t *device_kinds);
 void usb_init(void);
 void usb_task(void);
