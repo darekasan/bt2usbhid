@@ -14,6 +14,7 @@ endif()
 # ====================================================================================
 cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD pico2_w CACHE STRING "Board")
+option(BT2USB_VERBOSE_LOGS "Enable detailed Bluetooth and USB diagnostic logs" OFF)
 set(BT2USB_USB_VID "0xCAFE" CACHE STRING "USB vendor ID (development default)")
 set(BT2USB_USB_PID "0x4027" CACHE STRING "USB product ID (development default)")
 foreach(id IN ITEMS BT2USB_USB_VID BT2USB_USB_PID)
@@ -30,6 +31,7 @@ pico_btstack_make_gatt_header(bt2usbhid PRIVATE "${CMAKE_CURRENT_LIST_DIR}/firmw
 target_include_directories(bt2usbhid PRIVATE firmware)
 target_compile_definitions(bt2usbhid PRIVATE
     PICO_STACK_SIZE=0x1000
+    BT2USB_VERBOSE_LOGS=$<BOOL:${BT2USB_VERBOSE_LOGS}>
     BT2USB_USB_VID=${BT2USB_USB_VID}
     BT2USB_USB_PID=${BT2USB_USB_PID}
 )
@@ -43,5 +45,5 @@ endif()
 target_link_libraries(bt2usbhid pico_stdlib pico_rand pico_cyw43_arch_none pico_btstack_classic pico_btstack_ble pico_btstack_cyw43 tinyusb_device tinyusb_board hardware_i2c hardware_watchdog pico_async_context_poll pico_mbedtls_headers pico_mbedtls_crypto pico_mbedtls_x509)
 target_link_options(bt2usbhid PRIVATE "-Wl,--wrap=l2cap_create_channel")
 pico_enable_stdio_usb(bt2usbhid 0)
-pico_enable_stdio_uart(bt2usbhid 1)
+pico_enable_stdio_uart(bt2usbhid ${BT2USB_VERBOSE_LOGS})
 pico_add_extra_outputs(bt2usbhid)

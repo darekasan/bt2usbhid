@@ -54,6 +54,8 @@ SDK を手動で準備する場合はサブモジュールを含めて取得し�
 
 公開用の USB VID/PID と配布条件は [RELEASE.md](RELEASE.md) を参照してください。
 
+通常ビルドでは WebUI に接続・ペアリングなど主要なログを最大64件保存します。詳細な診断が必要な場合は CMake の設定コマンドに `-DBT2USB_VERBOSE_LOGS=ON` を追加すると、詳細ログ（512件）を有効にできます。
+
 ## ペアリング
 
 | BOOTSEL 操作 | 動作 |
@@ -74,7 +76,7 @@ Chrome または Edge で [http://localhost:8000](http://localhost:8000) を開�
 
 ## 電池残量
 
-WebUIの登録機器一覧に電池残量を表示します。BLEの標準Battery Service、HIDのBattery Strengthレポート、Apple機器の0x47および0x90レポートに対応しています。通常は自動更新され、**Refresh battery levels** で手動更新もできます。初期型Magic Mouse・Magic Trackpadも自動取得します。Classic HIDの取得要求がタイムアウトしたり機器が切断された場合、その機器の自動取得はアダプタ再起動まで停止します。取得できない場合は「—」を表示します。
+WebUIの登録機器一覧に電池残量を表示します。BLEの標準Battery Service、HIDのBattery Strengthレポート、Apple機器の0x47および0x90レポートに対応しています。接続後に取得し、使用中の機器は最短15分間隔で更新します。未操作の機器には定期取得を行わず、機器からの自発的な通知は即時反映します。BLE 接続では通常の通信間隔を維持しつつ、機器が未操作時に最大4回の接続イベントを省略できる設定にしています。取得失敗時は使用中に1時間後から再試行します。**Refresh battery levels** で手動更新もできます。旧型 Apple Wireless Keyboard の Feature Report は自動判定します。初期型Magic Mouse・Magic Trackpadも自動取得します。Classic HIDの取得要求がタイムアウトしたり機器が切断された場合、その機器の自動取得はアダプタ再起動まで停止します。取得できない場合は「—」を表示します。
 
 ## 検証状況
 

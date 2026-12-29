@@ -16,6 +16,12 @@ static const uint8_t apple[]={
     0x85,0x90,0x15,0,0x25,100,0x75,8,0x95,2,0x09,1,0x81,2,
     0xc0
 };
+// Apple Wireless Keyboard reports Battery Strength as input 0x47, even
+// though the corresponding Bluetooth GET_REPORT must request a feature.
+static const uint8_t legacy_keyboard[]={
+    0x05,0x06,0x09,1,0xa1,1,0x85,0x47,0x15,0,0x26,0xff,0,
+    0x75,8,0x95,1,0x09,0x20,0x81,2,0xc0
+};
 static const uint8_t unnumbered[]={
     0x05,0x06,0x09,1,0xa1,1,0x15,0,0x25,100,
     0x75,8,0x95,1,0x09,0x20,0xb1,2,0xc0
@@ -37,7 +43,13 @@ int main(void){
     CHECK(battery_decode_report(unnumbered,sizeof(unnumbered),false,HID_REPORT_TYPE_FEATURE,zero,sizeof(zero),&percent)&&percent==0);
     CHECK(battery_find_report(apple,sizeof(apple),true,&query)&&query.id==0x90);
     CHECK(!battery_find_report(apple,sizeof(apple),false,&query));
+    CHECK(battery_legacy_keyboard_report(legacy_keyboard,sizeof(legacy_keyboard),true,&query));
+    CHECK(query.id==0x47&&query.type==HID_REPORT_TYPE_FEATURE);
+    CHECK(battery_legacy_keyboard_report(legacy_keyboard,sizeof(legacy_keyboard),false,&query));
+    CHECK(!battery_legacy_keyboard_report(standard,sizeof(standard),false,&query));
+    CHECK(!battery_legacy_keyboard_report(apple,sizeof(apple),true,&query));
     const uint8_t aa[]={0x47,64},rechargeable[]={0x90,2,81};
+    CHECK(battery_decode_report(legacy_keyboard,sizeof(legacy_keyboard),true,HID_REPORT_TYPE_FEATURE,aa,sizeof(aa),&percent)&&percent==64);
     CHECK(battery_decode_report(NULL,0,true,HID_REPORT_TYPE_INPUT,aa,sizeof(aa),&percent)&&percent==64);
     CHECK(battery_decode_report(apple,sizeof(apple),true,HID_REPORT_TYPE_INPUT,rechargeable,sizeof(rechargeable),&percent)&&percent==81);
     CHECK(!battery_decode_report(apple,sizeof(apple),false,HID_REPORT_TYPE_INPUT,rechargeable,sizeof(rechargeable),&percent));

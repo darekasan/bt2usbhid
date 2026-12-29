@@ -54,6 +54,8 @@ For manual SDK setup, clone it with its submodules and set PICO_SDK_PATH and PIC
 
 See [RELEASE.md](RELEASE.md) for USB VID/PID and distribution requirements.
 
+Normal builds retain up to 64 essential connection and pairing events in the WebUI. For troubleshooting, add `-DBT2USB_VERBOSE_LOGS=ON` to the CMake configuration command to enable detailed diagnostics (512 entries).
+
 ## Pairing
 
 | BOOTSEL operation | Action |
@@ -74,7 +76,7 @@ Open [http://localhost:8000](http://localhost:8000) in Chrome or Edge and connec
 
 ## Battery level
 
-The WebUI displays battery levels in the paired device list. It supports the standard BLE Battery Service, HID Battery Strength reports and Apple device reports 0x47 and 0x90. Battery levels are updated automatically and can also be refreshed using **Refresh battery levels**. First-generation Magic Mouse and Magic Trackpad are also queried automatically. If a Classic HID battery request times out or disconnects a device, automatic polling for that device stops until the adapter restarts. Unavailable levels appear as a dash.
+The WebUI displays battery levels in the paired device list. It supports the standard BLE Battery Service, HID Battery Strength reports and Apple device reports 0x47 and 0x90. Battery levels are read after connecting and then at most every 15 minutes while the device is being used. Idle devices are left alone, and unsolicited battery reports are accepted immediately. BLE connections allow peripherals to skip up to four idle connection events while retaining the active connection interval. Failed queries are retried after an hour when the device is active. Use **Refresh battery levels** for an immediate manual request. Older Apple Wireless Keyboards are detected automatically and queried using their legacy Feature Report. First-generation Magic Mouse and Magic Trackpad are also queried automatically. If a Classic HID battery request times out or disconnects a device, automatic polling for that device stops until the adapter restarts. Unavailable levels appear as a dash.
 
 ## Testing status
 

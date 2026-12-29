@@ -34,6 +34,21 @@ bool battery_find_report(const uint8_t *desc,uint16_t len,bool apple,battery_rep
     return false;
 }
 
+// Older Apple Wireless Keyboards declare input report 0x47 but require a
+// Feature GET_REPORT. The standard Battery Strength usage also identifies the
+// report when the keyboard has a personalized name and SDP is still pending.
+bool battery_legacy_keyboard_report(const uint8_t *desc,uint16_t len,bool apple,battery_report_t *report){
+    if(!desc||!len||!report)return false;
+    if(!apple){
+        battery_report_t declared;
+        if(!battery_find_report(desc,len,false,&declared)||declared.id!=0x47)return false;
+    }
+    if(!apple_report(desc,len,HID_REPORT_TYPE_INPUT,0x47)&&
+       !apple_report(desc,len,HID_REPORT_TYPE_FEATURE,0x47))return false;
+    *report=(battery_report_t){0x47,HID_REPORT_TYPE_FEATURE};
+    return true;
+}
+
 bool battery_decode_report(const uint8_t *desc,uint16_t len,bool apple,
                            hid_report_type_t type,const uint8_t *data,uint16_t size,uint8_t *percent){
     if(!data||!size||!percent)return false;
